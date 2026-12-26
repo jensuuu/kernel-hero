@@ -239,14 +239,84 @@ fn running_kernel() -> String {
     capture("uname", &["-r"]).unwrap_or_default().trim().to_string()
 }
 
+// True when the kernel image is still on disk
+fn has_image(version: &str) -> bool {
+    Path::new(&format!("/boot/vmlinuz-{version}")).exists()
+        || Path::new(&format!("/lib/modules/{version}/vmlinuz")).exists()
+}
+
 fn installed_versions() -> Vec<String> {
     let mut v: Vec<String> = std::fs::read_dir("/lib/modules")
         .into_iter()
         .flatten()
         .filter_map(|d| Some(d.ok()?.file_name().to_string_lossy().into_owned()))
+        .filter(|v| has_image(v))
         .collect();
     v.sort();
     v
+}
+
+// Every apt package that belongs to one kernel version
+fn apt_packages(version: &str) -> Res<Vec<String>> {
+    let list = capture("dpkg-query", &["-W", "-f", "${db:Status-Abbrev}|${Package}\n", "linux-*"])?;
+    let suffix = format!("-{version}");
+    let base = version.rsplit_once('-').map_or(version, |(base, _)| base);
+    let base_suffix = format!("-{base}");
+    let base_prefix = format!("{base}-");
+    let base_is_shared = installed_versions()
+        .iter()
+        .any(|v| v != version && v.starts_with(&base_prefix));
+
+    let mut packages = Vec::new();
+    for line in list.lines() {
+        let Some((status, name)) = line.split_once('|') else {
+            continue;
+        };
+        // "i" is installed, "r" is removed but with config files left
+        if !status.starts_with('i') && !status.starts_with('r') {
+            continue;
+        }
+        let is_shared_part = name.contains("headers") || name.contains("tools");
+        let is_base_package = is_shared_part && name.ends_with(&base_suffix) && !base_is_shared;
+        if name.ends_with(&suffix) || is_base_package {
+            packages.push(name.to_string());
+        }
+    }
+    Ok(packages)
+}
+
+// Purges a kernel and stops apt from installing its unsigned twin instead
+fn apt_removal_plan(version: &str, running: &str) -> Res<(Vec<String>, String)> {
+    let packages = apt_packages(version)?;
+    if packages.is_empty() {
+        return Err("no package owns this kernel; not removing it".into());
+    }
+    let mut args = vec!["purge".to_string()];
+    args.extend(packages);
+
+    let unsigned = format!("linux-image-unsigned-{version}");
+    let is_listed = args.contains(&unsigned);
+    if !is_listed && capture("apt-cache", &["show", &unsigned]).is_ok() {
+        args.push(format!("{unsigned}-"));
+    }
+
+    let mut simulation = vec!["-s"];
+    simulation.extend(args.iter().map(String::as_str));
+    let plan = capture("apt-get", &simulation)?;
+    let changes: Vec<&str> = plan
+        .lines()
+        .filter(|l| l.starts_with("Remv ") || l.starts_with("Purg ") || l.starts_with("Inst "))
+        .collect();
+    let removes_running = changes
+        .iter()
+        .any(|l| !l.starts_with("Inst ") && l.contains(running));
+    if removes_running {
+        return Err("this would also remove the running kernel".into());
+    }
+
+    let mut command = vec!["apt-get".to_string(), "-y".to_string()];
+    command.extend(args);
+    Ok((command, changes.join("\n")))
 }
 
 fn removal_plan(version: &str) -> Res<(Vec<String>, String)> {
@@ -254,24 +324,12 @@ fn removal_plan(version: &str) -> Res<(Vec<String>, String)> {
     if running.is_empty() || version == running {
         return Err("the running kernel cannot be removed".into());
     }
-    let bootable = installed_versions()
-        .iter()
-        .filter(|v| Path::new(&format!("/boot/vmlinuz-{v}")).exists() || Path::new(&format!("/lib/modules/{v}/vmlinuz")).exists())
-        .count();
-    if bootable < 2 {
+    if installed_versions().len() < 2 {
         return Err("refusing to remove the only other bootable kernel".into());
     }
     let words = |s: &[&str]| s.iter().map(|w| w.to_string()).collect::<Vec<_>>();
     if exists("apt-get") {
-        let owner = capture("dpkg", &["-S", &format!("/boot/vmlinuz-{version}")])
-            .map_err(|_| "no package owns this kernel; not removing it")?;
-        let pkg = owner.split(':').next().ok_or("bad dpkg output")?.to_string();
-        let plan = capture("apt-get", &["-s", "remove", &pkg])?;
-        let changes: Vec<&str> = plan.lines().filter(|l| l.starts_with("Remv ") || l.starts_with("Inst ")).collect();
-        if changes.iter().any(|l| l.starts_with("Remv ") && l.contains(&running)) {
-            return Err("this would also remove the running kernel".into());
-        }
-        Ok((words(&["apt-get", "remove", "-y", &pkg]), changes.join("\n")))
+        apt_removal_plan(version, &running)
     } else {
         let file = format!("/lib/modules/{version}/vmlinuz");
         let (query, base): (Result<String, _>, Vec<&str>) = if exists("pacman") {
@@ -306,10 +364,7 @@ fn remove_menu() -> Res<()> {
 
 fn show_installed() -> Res<()> {
     let running = capture("uname", &["-r"])?;
-    let mut versions: Vec<String> = std::fs::read_dir("/lib/modules")?
-        .filter_map(|d| Some(d.ok()?.file_name().to_string_lossy().into_owned()))
-        .collect();
-    versions.sort();
+    let versions = installed_versions();
     let list: Vec<String> = versions
         .iter()
         .map(|v| if v == running.trim() { format!("{v}  <- running") } else { v.clone() })
