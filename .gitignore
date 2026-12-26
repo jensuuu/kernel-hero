@@ -1,0 +1,16 @@
+# Rust build output
+/target/
+
+# Built packages
+/dist/
+
+# Logs
+*.lock
+*.log
+
+# Editor and system files
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store

@@ -1,0 +1,4 @@
+#!/bin/sh
+# Opens the window when started without arguments
+[ $# -eq 0 ] && set -- --gui
+exec "$(dirname "$(readlink -f "$0")")/usr/bin/kernel-hero" "$@"

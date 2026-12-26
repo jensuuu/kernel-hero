@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Kernel Hero
+Comment=Manage Linux kernels
+Exec=kernel-hero --gui
+Icon=kernel-hero
+Terminal=false
+Categories=System;

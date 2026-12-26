@@ -1,0 +1,60 @@
+name: kernel-hero
+arch: amd64
+version: ${VERSION}
+release: "1"
+section: admin
+maintainer: "Kernel Hero <noreply@example.com>"
+description: Manage, install and switch Linux kernels.
+
+contents:
+  - src: dist/root/usr/bin/kernel-hero
+    dst: /usr/bin/kernel-hero
+    file_info:
+      mode: 0755
+  - src: packaging/kernel-hero.desktop
+    dst: /usr/share/applications/kernel-hero.desktop
+  - src: packaging/kernel-hero.svg
+    dst: /usr/share/icons/hicolor/scalable/apps/kernel-hero.svg
+
+overrides:
+  deb:
+    depends:
+      - pkexec | policykit-1
+      - curl
+      - libgl1
+      - libegl1
+      - libxkbcommon0
+      - libxkbcommon-x11-0
+      - libwayland-client0
+      - libx11-6
+      - libx11-xcb1
+      - libxcursor1
+      - libxi6
+      - libxrandr2
+  rpm:
+    # Library names work on both Fedora and openSUSE
+    depends:
+      - /usr/bin/pkexec
+      - /usr/bin/curl
+      - libGL.so.1()(64bit)
+      - libEGL.so.1()(64bit)
+      - libxkbcommon.so.0()(64bit)
+      - libxkbcommon-x11.so.0()(64bit)
+      - libwayland-client.so.0()(64bit)
+      - libX11.so.6()(64bit)
+      - libX11-xcb.so.1()(64bit)
+      - libXcursor.so.1()(64bit)
+      - libXi.so.6()(64bit)
+      - libXrandr.so.2()(64bit)
+  archlinux:
+    depends:
+      - polkit
+      - curl
+      - libglvnd
+      - libxkbcommon
+      - libxkbcommon-x11
+      - wayland
+      - libx11
+      - libxcursor
+      - libxi
+      - libxrandr
